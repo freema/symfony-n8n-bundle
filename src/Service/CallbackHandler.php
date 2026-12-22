@@ -18,6 +18,10 @@ final class CallbackHandler
     ) {
     }
 
+    /**
+     * @throws \Throwable what the response handler threw; the request then
+     *                    stays pending so the callback can be retried
+     */
     public function handle(N8nResponse $response): void
     {
         $this->logger->info('Processing N8n callback response', [
@@ -47,11 +51,6 @@ final class CallbackHandler
 
         try {
             $responseHandler->handleN8nResponse($response->data, $response->uuid);
-
-            $this->logger->info('N8n response handled successfully', [
-                'uuid' => $response->uuid,
-                'handler_id' => $responseHandler->getHandlerId(),
-            ]);
         } catch (\Throwable $e) {
             $this->logger->error('N8n response handler failed', [
                 'uuid' => $response->uuid,
@@ -63,8 +62,17 @@ final class CallbackHandler
                 new N8nResponseReceivedEvent($response, $e),
                 N8nResponseReceivedEvent::NAME,
             );
-        } finally {
-            $this->requestTracker->completeRequest($response->uuid);
+
+            // The request stays pending and the caller answers n8n with an
+            // error, so n8n can deliver the callback again.
+            throw $e;
         }
+
+        $this->requestTracker->completeRequest($response->uuid);
+
+        $this->logger->info('N8n response handled successfully', [
+            'uuid' => $response->uuid,
+            'handler_id' => $responseHandler->getHandlerId(),
+        ]);
     }
 }
