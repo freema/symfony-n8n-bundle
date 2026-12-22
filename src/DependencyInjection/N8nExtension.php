@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Freema\N8nBundle\DependencyInjection;
 
+use Freema\N8nBundle\Contract\N8nClientInterface;
 use Freema\N8nBundle\Contract\N8nResponseHandlerInterface;
 use Freema\N8nBundle\Domain\N8nConfig;
 use Freema\N8nBundle\Service\CircuitBreaker;
 use Freema\N8nBundle\Service\RetryHandler;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
@@ -64,6 +66,11 @@ final class N8nExtension extends Extension
             ]);
             $container->setDefinition($httpClientId, $httpClientDefinition);
 
+            // Reset per client: a client without retries or without a breaker
+            // must not pick up the services of the client configured before it.
+            $retryHandlerId = null;
+            $circuitBreakerId = null;
+
             if ($clientConfig['retry_attempts'] > 0) {
                 $retryHandlerId = \sprintf('n8n.retry_handler.%s', $name);
                 $retryHandlerDefinition = new Definition(RetryHandler::class, [
@@ -93,16 +100,25 @@ final class N8nExtension extends Extension
                 new Reference('n8n.request_tracker'),
                 new Reference('router'),
                 new Reference('n8n.response_mapper'),
-                isset($retryHandlerId) ? new Reference($retryHandlerId) : null,
-                isset($circuitBreakerId) ? new Reference($circuitBreakerId) : null,
+                $retryHandlerId !== null ? new Reference($retryHandlerId) : null,
+                $circuitBreakerId !== null ? new Reference($circuitBreakerId) : null,
                 '%n8n.callback.route_name%',
                 new Reference('n8n.callback_signer'),
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
             $container->setDefinition($clientId, $clientDefinition);
 
-            if ($name === 'default') {
-                $container->setAlias('n8n.client', $clientId);
-            }
+            // N8nClientInterface $billingClient autowires the "billing" client.
+            $container->registerAliasForArgument($clientId, N8nClientInterface::class, $name.'_client');
+        }
+
+        // "n8n.client" (and with it N8nClientInterface) is the client named
+        // "default", or the first one when none has that name.
+        $defaultName = isset($clients['default']) ? 'default' : array_key_first($clients);
+        if ($defaultName !== null) {
+            $container->setAlias('n8n.client', \sprintf('n8n.client.%s', $defaultName));
+        } else {
+            $container->removeAlias(N8nClientInterface::class);
         }
     }
 
