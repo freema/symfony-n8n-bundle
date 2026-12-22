@@ -92,19 +92,19 @@ class ForumPost implements N8nPayloadInterface
         ];
     }
 
-    // Optional: define HTTP method and content type
+    // Required by the interface: HTTP method and content type
     public function getN8nRequestMethod(): RequestMethod
     {
         return RequestMethod::POST_FORM; // or POST_JSON, GET, etc.
     }
 
-    // Optional: custom response handler
+    // Required by the interface: custom response handler, or return null
     public function getN8nResponseHandler(): ?N8nResponseHandlerInterface
     {
         return new ModerationResponseHandler();
     }
 
-    // Optional: response entity mapping
+    // Required by the interface: response entity mapping, or return null
     public function getN8nResponseClass(): ?string
     {
         return ModerationResponse::class;
@@ -205,7 +205,9 @@ that contains your result **and the `_n8n_bundle` block echoed back**:
 **Callbacks are signed.** The callback URL carries an expiry and an HMAC of
 the request UUID, keyed by `n8n.callback.secret` (default: your
 `framework.secret`). The endpoint answers `401` to a callback without a valid
-signature, `409` to one that was already handled, and accepts a callback until
+signature, `409` to one that was already handled, `500` when your response
+handler threw (the request then stays pending, so n8n can deliver the callback
+again: keep handlers safe to run twice), and accepts a callback until
 `tracking.max_request_age_seconds` (default 24 h) after the request. Posting to
 the given `callback_url` is enough; a workflow that posts to a fixed URL works
 as long as it echoes `_n8n_bundle`, which carries the same signature.
@@ -261,7 +263,10 @@ timeouts and HTTP 5xx** responses. Client errors (4xx) are **not** retried.
 With `enable_circuit_breaker: true`, the client opens the circuit after
 `circuit_breaker_threshold` consecutive failures and rejects further calls
 (throwing `N8nCommunicationException`) for `circuit_breaker_timeout_seconds`
-before trying again. A successful call resets the breaker.
+before trying again. A successful call resets the breaker. Failures are
+transport errors, timeouts, HTTP 5xx and HTTP 408/429; other 4xx responses
+(unknown workflow, rejected payload, bad token) concern one request and do not
+count, because the breaker is shared by every workflow of the client.
 
 > The circuit breaker is in-memory, so its state lives for the duration of a single
 > PHP process — it is most useful in long-running workers (e.g. Symfony Messenger).
@@ -327,6 +332,12 @@ $response = $n8nClient->send($post, 'workflow-id');
 $mappedResponse = $response->getMappedResponse(); // Instance of ModerationResponse
 $isAllowed = $mappedResponse->allowed; // Type-safe access
 ```
+
+Constructor parameters missing from the response get their default value.
+When the response does not fit the class (a required parameter is missing, a
+value has the wrong type), `getMappedResponse()` is `null`, the raw data stays
+in `getResponse()` and a warning is logged. `send()` and `sendSync()` map the
+same way, and so does `MockN8nClient`.
 
 ## Debug Panel
 
@@ -622,6 +633,10 @@ n8n:
       base_url: 'https://staging.n8n.example.com'
       client_id: 'my-app-staging'
       dry_run: true
+
+  # N8nClientInterface autowires the client named "default" (the first one
+  # when none has that name); N8nClientInterface $stagingClient autowires
+  # the "staging" client. Service IDs are n8n.client.<name>.
   
   callback:
     route_name: 'n8n_callback'      # route that receives callbacks (see "Async with Callback")

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-22
+
+### Fixed
+- **Multiple clients**: a client with `retry_attempts: 0` or `enable_circuit_breaker: false` was given the retry handler and circuit breaker of the client configured before it.
+- **Multiple clients**: with no client named `default`, autowiring `N8nClientInterface` failed on the missing `n8n.client` service. It is now the client named `default`, or the first configured client when none has that name. A configuration without clients no longer breaks the container.
+- **Callbacks were lost when the response handler threw.** The endpoint answered `200` and marked the request as handled, so a retry by n8n got `409`. It now answers `500` and the request stays pending until a callback is handled or the request expires. `N8nResponseReceivedEvent` with the error is still dispatched. If your handler can fail halfway, make it safe to run twice.
+- **Response mapping**: a constructor parameter with a default value that is missing from the response (or `null` where the parameter does not accept it) gets its default instead of failing with a `TypeError`.
+- **Response mapping**: a response that does not fit the response class no longer throws a `TypeError` out of `send()` after n8n already ran the workflow. The mapped response is `null` and a warning is logged (the failure used to be dropped silently for other errors).
+- `sendSync()` maps the response to `getN8nResponseClass()` like `send()` does; before, `getMappedResponse()` was always `null` there, while `MockN8nClient` mapped it. `MockN8nClient` now uses the same mapper as the real client (classes without a constructor are mapped through their properties; a response that does not fit leaves the mapped response `null` instead of throwing).
+- **Circuit breaker**: HTTP 4xx responses of one workflow (unknown workflow, rejected payload) no longer open the breaker for every workflow of the client. Transport errors, timeouts, 5xx, 408 and 429 still count.
+- **Circuit breaker**: requests refused by an open breaker stayed in the request tracker's memory, which grew in long-running workers.
+- `isHealthy()` called `/health`; n8n serves its health check on `/healthz`.
+- **Documentation**: the README called three `N8nPayloadInterface` methods optional; the interface requires them.
+
+### Added
+- Clients can be autowired by argument name: `N8nClientInterface $billingClient` is the client configured as `billing`.
+
+### Changed
+- `N8nClient` takes an optional logger as its last constructor argument.
+
 ## [2.1.1] - 2026-11-06
 
 ### Fixed
