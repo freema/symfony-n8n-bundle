@@ -6,6 +6,7 @@ namespace Freema\N8nBundle\Tests\Unit\Service;
 
 use Freema\N8nBundle\Service\ResponseMapper;
 use Freema\N8nBundle\Tests\Fixtures\TestResponse;
+use Freema\N8nBundle\Tests\Fixtures\TestResponseWithDefaults;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -105,5 +106,32 @@ class ResponseMapperTest extends TestCase
 
         $this->assertInstanceOf(TestResponse::class, $result);
         $this->assertEquals('success', $result->status);
+    }
+
+    public function testMissingOptionalParametersGetTheirDefaultValues(): void
+    {
+        $result = $this->mapper->mapToClass(['status' => 'ok'], TestResponseWithDefaults::class);
+
+        $this->assertSame('ok', $result->status);
+        $this->assertSame(50, $result->score);
+        $this->assertSame(['none'], $result->tags);
+        $this->assertSame('no note', $result->note);
+    }
+
+    public function testNullForANonNullableOptionalParameterFallsBackToTheDefault(): void
+    {
+        $result = $this->mapper->mapToClass(['status' => 'ok', 'score' => null, 'note' => null], TestResponseWithDefaults::class);
+
+        $this->assertSame(50, $result->score);
+        // An explicit null is kept where the parameter accepts it.
+        $this->assertNull($result->note);
+    }
+
+    public function testGivenValuesOverrideDefaults(): void
+    {
+        $result = $this->mapper->mapToClass(['status' => 'ok', 'score' => 7, 'tags' => ['a']], TestResponseWithDefaults::class);
+
+        $this->assertSame(7, $result->score);
+        $this->assertSame(['a'], $result->tags);
     }
 }

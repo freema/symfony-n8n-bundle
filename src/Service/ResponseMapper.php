@@ -59,6 +59,12 @@ class ResponseMapper
                 throw new \InvalidArgumentException("Required parameter '{$paramName}' not found in response data");
             }
 
+            // A missing value, or a null the parameter does not accept, falls
+            // back to the default of an optional parameter.
+            if ($value === null && $param->isDefaultValueAvailable() && (!\array_key_exists($paramName, $data) || !$param->allowsNull())) {
+                $value = $param->getDefaultValue();
+            }
+
             $args[] = $value;
         }
 

@@ -9,6 +9,7 @@ use Freema\N8nBundle\Contract\N8nPayloadInterface;
 use Freema\N8nBundle\Contract\N8nResponseHandlerInterface;
 use Freema\N8nBundle\Dto\N8nResponse;
 use Freema\N8nBundle\Enum\CommunicationMode;
+use Freema\N8nBundle\Service\ResponseMapper;
 
 /**
  * Mock implementation of N8nClientInterface for testing purposes
@@ -386,6 +387,12 @@ final class MockN8nClient implements N8nClientInterface
         return \sprintf('mock-uuid-%d', ++$this->uuidCounter);
     }
 
+    /**
+     * Same mapping as the real client: a response that does not fit the
+     * class leaves the mapped response null.
+     *
+     * @param array<mixed> $responseData
+     */
     private function mapResponse(N8nPayloadInterface $payload, array $responseData): ?object
     {
         $responseClass = $payload->getN8nResponseClass();
@@ -393,23 +400,9 @@ final class MockN8nClient implements N8nClientInterface
             return null;
         }
 
-        // Simple mapping using constructor
         try {
-            $reflection = new \ReflectionClass($responseClass);
-            $constructor = $reflection->getConstructor();
-
-            if ($constructor === null) {
-                return null;
-            }
-
-            $params = [];
-            foreach ($constructor->getParameters() as $param) {
-                $paramName = $param->getName();
-                $params[] = $responseData[$paramName] ?? ($param->isDefaultValueAvailable() ? $param->getDefaultValue() : null);
-            }
-
-            return $reflection->newInstanceArgs($params);
-        } catch (\Exception $e) {
+            return (new ResponseMapper())->mapToClass($responseData, $responseClass);
+        } catch (\Throwable) {
             return null;
         }
     }

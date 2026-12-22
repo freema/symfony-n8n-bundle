@@ -9,6 +9,7 @@ use Freema\N8nBundle\Enum\CommunicationMode;
 use Freema\N8nBundle\Exception\N8nCommunicationException;
 use Freema\N8nBundle\Testing\MockN8nClient;
 use Freema\N8nBundle\Tests\Fixtures\TestPayload;
+use Freema\N8nBundle\Tests\Fixtures\TestPropertyResponse;
 use Freema\N8nBundle\Tests\Fixtures\TestResponse;
 use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\TestCase;
@@ -317,5 +318,37 @@ class MockN8nClientTest extends TestCase
 
         $this->assertSame(CommunicationMode::FIRE_AND_FORGET, $requests[0]['mode']);
         $this->assertSame(CommunicationMode::SYNC, $requests[1]['mode']);
+    }
+
+    public function testMappingFailureLeavesMappedResponseNullLikeTheRealClient(): void
+    {
+        // "timestamp" is an int in TestResponse: a string cannot be mapped.
+        $this->client->willReturn(['status' => 'ok', 'message' => 'm', 'timestamp' => 'yesterday']);
+
+        $result = $this->client->send(new TestPayload('test', TestResponse::class), 'workflow');
+
+        $this->assertNull($result->getMappedResponse());
+        $this->assertSame('ok', $result->getResponse()['status']);
+    }
+
+    public function testMissingRequiredParameterLeavesMappedResponseNull(): void
+    {
+        $this->client->willReturn(['status' => 'ok']);
+
+        $result = $this->client->sendSync(new TestPayload('test', TestResponse::class), 'workflow');
+
+        $this->assertNull($result->getMappedResponse());
+    }
+
+    public function testClassesWithoutConstructorAreMappedThroughProperties(): void
+    {
+        $this->client->willReturn(['status' => 'ok', 'score' => 9]);
+
+        $result = $this->client->send(new TestPayload('test', TestPropertyResponse::class), 'workflow');
+
+        $mapped = $result->getMappedResponse();
+        $this->assertInstanceOf(TestPropertyResponse::class, $mapped);
+        $this->assertSame('ok', $mapped->status);
+        $this->assertSame(9, $mapped->score);
     }
 }
