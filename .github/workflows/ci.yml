@@ -1,9 +1,8 @@
 name: CI
 
+# Run by hand only. Tests, PHPStan and code style run locally before a push
+# (see Taskfile.yml); Actions minutes are kept for releases.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
