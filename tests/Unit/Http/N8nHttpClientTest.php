@@ -88,6 +88,22 @@ class N8nHttpClientTest extends TestCase
         $this->assertTrue($result->toArray()['dry_run']);
     }
 
+    public function testHealthCheckCallsTheN8nHealthzEndpoint(): void
+    {
+        $urls = [];
+        $client = new N8nHttpClient(
+            new N8nConfig('https://n8n.example/', 'client'),
+            new MockHttpClient(static function (string $method, string $url) use (&$urls): MockResponse {
+                $urls[] = $method.' '.$url;
+
+                return new MockResponse('{"status":"ok"}');
+            }),
+        );
+
+        $this->assertTrue($client->healthCheck());
+        $this->assertSame(['GET https://n8n.example/healthz'], $urls);
+    }
+
     private function config(bool $dryRun = false): N8nConfig
     {
         return new N8nConfig(baseUrl: 'https://n8n.test', clientId: 'test-client', dryRun: $dryRun);

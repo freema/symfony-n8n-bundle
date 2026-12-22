@@ -14,6 +14,7 @@ use Freema\N8nBundle\Dto\N8nResponse;
 use Freema\N8nBundle\Enum\CommunicationMode;
 use Freema\N8nBundle\Exception\N8nCommunicationException;
 use Freema\N8nBundle\Http\N8nHttpClient;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 final class N8nClient implements N8nClientInterface
@@ -29,11 +30,15 @@ final class N8nClient implements N8nClientInterface
         private readonly ?CircuitBreaker $circuitBreaker = null,
         private readonly string $callbackRouteName = 'n8n_callback',
         private readonly ?CallbackSigner $callbackSigner = null,
+        private readonly ?LoggerInterface $logger = null,
     ) {
     }
 
     public function send(N8nPayloadInterface $payload, string $workflowId, CommunicationMode $mode = CommunicationMode::FIRE_AND_FORGET): N8nResponse
     {
+        // Before the request is tracked: a refused request leaves nothing behind.
+        $this->circuitBreaker?->checkAndThrow();
+
         $request = new N8nRequest(
             uuid: $this->uuidGenerator->generate(),
             workflowId: $workflowId,
@@ -45,8 +50,6 @@ final class N8nClient implements N8nClientInterface
         );
 
         $this->requestTracker->trackRequest($request);
-
-        $this->circuitBreaker?->checkAndThrow();
 
         // Treat 5xx as a retryable failure so the retry handler re-attempts it.
         // Transport/timeout errors already arrive as typed N8nException from sendWebhook().
@@ -72,9 +75,15 @@ final class N8nClient implements N8nClientInterface
             throw $e;
         }
 
-        // Remaining 4xx responses are client errors and are not retried.
+        // Remaining 4xx responses are client errors and are not retried. They
+        // say something about this one request (unknown workflow, rejected
+        // payload, bad token), not about n8n being down, so they do not count
+        // towards the circuit breaker, which is shared by all workflows of the
+        // client. 408 and 429 are the exception: n8n is struggling.
         if ($result->statusCode >= 400) {
-            $this->circuitBreaker?->recordFailure();
+            if (\in_array($result->statusCode, [408, 429], true)) {
+                $this->circuitBreaker?->recordFailure();
+            }
             $this->requestTracker->completeRequest($request->uuid);
 
             throw new N8nCommunicationException('N8n webhook returned error: '.$result->content, $result->statusCode);
@@ -85,16 +94,7 @@ final class N8nClient implements N8nClientInterface
         try {
             $responseData = $result->toArray();
 
-            // Map response to entity if class is specified
-            $mappedResponse = null;
-            $responseClass = $payload->getN8nResponseClass();
-            if ($responseClass !== null && class_exists($responseClass)) {
-                try {
-                    $mappedResponse = $this->responseMapper->mapToClass($responseData, $responseClass);
-                } catch (\Exception $e) {
-                    // Log mapping error but continue with raw data
-                }
-            }
+            $mappedResponse = $this->mapResponse($payload, $responseData, $request);
 
             // Handle response through custom handler if provided
             $responseHandler = $payload->getN8nResponseHandler();
@@ -174,12 +174,42 @@ final class N8nClient implements N8nClientInterface
             throw new N8nCommunicationException('N8n webhook returned error: '.$result->content, $result->statusCode);
         }
 
+        $responseData = $result->toArray();
+
         return new N8nResponse(
             uuid: $request->uuid,
-            response: $result->toArray(),
-            mappedResponse: null,
+            response: $responseData,
+            mappedResponse: $this->mapResponse($payload, $responseData, $request),
             statusCode: $result->statusCode,
         );
+    }
+
+    /**
+     * Maps the response to the class the payload asks for. n8n already ran
+     * the workflow at this point, so a response that does not fit the class
+     * is logged and the caller still gets the raw data.
+     *
+     * @param array<mixed> $responseData
+     */
+    private function mapResponse(N8nPayloadInterface $payload, array $responseData, N8nRequest $request): ?object
+    {
+        $responseClass = $payload->getN8nResponseClass();
+        if ($responseClass === null || !class_exists($responseClass)) {
+            return null;
+        }
+
+        try {
+            return $this->responseMapper->mapToClass($responseData, $responseClass);
+        } catch (\Throwable $e) {
+            $this->logger?->warning('N8n response could not be mapped to {class}: {error}', [
+                'class' => $responseClass,
+                'error' => $e->getMessage(),
+                'uuid' => $request->uuid,
+                'workflow_id' => $request->workflowId,
+            ]);
+
+            return null;
+        }
     }
 
     public function getClientId(): string
